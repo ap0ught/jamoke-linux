@@ -10,7 +10,14 @@
 #include <vector>
 
 struct Game {
-  enum class Scene { Title, Play, Over };
+  enum class Scene { Title, ModeSelect, Play, Over };
+
+  enum class Mode { Marathon, SpeedFreak, BeatTheClock };
+  Mode mode = Mode::Marathon;
+  int difficulty = 0; // 0 normal, 1 master, 2 barista guru
+  bool fullVersion = false;
+  double beatClock = 120.0;
+
 
   Assets& a;
   DrinkDB& db;
@@ -63,6 +70,10 @@ struct Game {
 
   void reset();
   void startRun();           // Title/Over -> begin a fresh run
+  void startRunWithMode(Mode m);
+  void openModeSelect();
+  void setDifficulty(int d);
+  bool tryKey(const std::string& code);
   void togglePause();        // Esc during play: menu overlay on/off
   void requestQuitToTitle(); // Q on the menu overlay (two-step confirm)
   void toTitle();            // abandon the run and return to the title menu
@@ -115,6 +126,7 @@ struct Game {
   void pickRoster();
   void drawBoard(SDL_Renderer* r);
   void drawHead(SDL_Renderer* r);
+  void drawOnDeck(SDL_Renderer* r);
   void drawControls(SDL_Renderer* r);
   void drawHud(SDL_Renderer* r);
   SDL_Rect boardRect() const;

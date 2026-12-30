@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <fstream>
+#include <filesystem>
 #include <map>
 #include <sstream>
 #include <string>
@@ -131,8 +132,31 @@ int main(int argc, char** argv) {
 
   bool quit = false;
   bool doShot = false;
+  std::string shotDir;
   std::string shotPath = "jamoke_capture.png";
   bool autoShot = (argc > 1 && std::string(argv[1]) == "--shot");
+
+  for (int i = 1; i < argc; ++i) {
+    std::string arg = argv[i];
+    if (arg == "--shot-dir" && i + 1 < argc) {
+      shotDir = argv[++i];
+    }
+  }
+  if (shotDir.empty()) {
+    // Default to a shots/ directory next to the binary so captures do not
+    // land in the caller's working directory.
+    std::string exe = argv[0] ? argv[0] : "";
+    size_t slash = exe.find_last_of("/\\");
+    shotDir = (slash == std::string::npos) ? std::string("shots") : exe.substr(0, slash) + "/shots";
+  }
+  // Create the directory on demand.
+  {
+    std::error_code ec;
+    std::filesystem::create_directories(shotDir, ec);
+  }
+  if (autoShot) {
+    shotPath = shotDir + "/jamoke_capture.png";
+  }
 
   // Scripted play mode: drive the real event path with synthetic events so a
   // session can be replayed and asserted on without a human at the mouse.

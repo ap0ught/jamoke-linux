@@ -26,12 +26,24 @@ struct Assets {
   // disk (the original game's F2 "reload all the art").
   void reloadArt();
 
+  // Per-asset transparency-key override, for sprites whose top-left pixel is
+  // not the real key colour (e.g. OrderButton.bmp keys on magenta, not white).
+  void setKeyColor(const std::string& relLower, Uint8 r, Uint8 g, Uint8 b);
+  bool hasKeyColor(const std::string& relLower) const;
+
+  // Source rect for one frame of a vertical multi-frame strip texture.
+  SDL_Rect stripSrc(const std::string& relLower, int index, int frames);
+  // Draw a single frame of a vertical strip into dst.
+  void drawStripFrame(const std::string& relLower, int index, int frames,
+                      const SDL_Rect& dst);
+
   std::string root;
   SDL_Renderer* renderer = nullptr;
 
   // lowercase rel path -> absolute path (index built in loadRoot)
   std::unordered_map<std::string, std::string> files;
   std::unordered_map<std::string, SDL_Texture*> textures;
+  std::unordered_map<std::string, SDL_Color> keyOverrides;
 
   // One shared device plays every sound; wavs are cached decoded here and
   // resampled to devSpec's format on each play() call.

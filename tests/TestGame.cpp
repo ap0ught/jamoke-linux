@@ -455,8 +455,10 @@ TEST_F(GameTestFixture, ClickingTheTitleStartsARun) {
   Game game(*assets, db);
   ASSERT_EQ(game.scene, Game::Scene::Title);
 
-  // The title screen advertises clicking the order board; that must work.
+  // The title screen opens the mode select; clicking a mode starts a run.
   game.handleClick(650, 200);
+  EXPECT_EQ(game.scene, Game::Scene::ModeSelect);
+  game.handleClick(300, 100);
   EXPECT_EQ(game.scene, Game::Scene::Play);
   EXPECT_EQ(game.idx, 0u);
   EXPECT_EQ(game.score, 0);

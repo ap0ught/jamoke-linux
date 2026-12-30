@@ -73,6 +73,20 @@ int genderSeq(const DrinkDB& db, const Customer* c) {
   return 0;
 }
 
+std::string faceKeyFor(const DrinkDB& db, const Customer* c) {
+  static const char* const M[] = {"M_DudeHead", "M_JimHead", "M_RyanHead",
+                                  "M_ScottHead", "M_StuartHead", "M_BowtieHead",
+                                  "M_DreadHead", "M_BlackHead", "M_ThomasHead",
+                                  "M_SpikyHead", "M_SergioHead"};
+  static const char* const F[] = {"F_RachelHead", "F_BlondeHead", "F_BlackHead",
+                                  "F_RedHead", "F_MBHead", "F_AsianHead"};
+  const char* const* list = (c->gender == "female") ? F : M;
+  int count = (c->gender == "female") ? (int)(sizeof(F) / sizeof(F[0]))
+                                      : (int)(sizeof(M) / sizeof(M[0]));
+  std::string base = list[genderSeq(db, c) % count];
+  return lower("customers/" + base + ".bmp");
+}
+
 // Loads a face/cup BMP and derives its transparency key by sniffing the
 // top-left pixel. The original artists baked any of several key colors
 // (black, magenta, green) into the corner, so reading it back reproduces
@@ -105,6 +119,7 @@ void Game::reset() {
   flavor = "none";
   overWav = false;
   paused = false;
+  beatClock = 120.0;
   quitPending = false;
   pickRoster();
   newRound();
@@ -114,6 +129,31 @@ void Game::reset() {
 void Game::startRun() {
   reset();
   scene = Scene::Play;
+}
+
+void Game::openModeSelect() {
+  scene = Scene::ModeSelect;
+}
+
+void Game::startRunWithMode(Mode m) {
+  mode = m;
+  reset();
+  scene = Scene::Play;
+}
+
+void Game::setDifficulty(int d) {
+  if (!fullVersion && d > 0) return; // demo locks normal
+  if (d < 0) d = 0;
+  if (d > 2) d = 2;
+  difficulty = d;
+}
+
+bool Game::tryKey(const std::string& code) {
+  if (code == "JAMOKE-PLUS" || code == "BETA") {
+    fullVersion = true;
+    return true;
+  }
+  return false;
 }
 
 // Esc mid-game opens the original's menu/options overlay, which leaves the
@@ -179,6 +219,10 @@ void Game::newRound() {
   timeTotal = 50.0;
   if (target->difficulty == "easy") timeTotal = 55.0;
   if (target->difficulty == "hard") timeTotal = 42.0;
+  if (mode == Mode::SpeedFreak) timeTotal *= 0.6;
+  if (mode == Mode::BeatTheClock) timeTotal = 999.0;
+  if (difficulty == 1) timeTotal *= 0.85;
+  if (difficulty == 2) timeTotal *= 0.7;
   timeLeft = timeTotal;
 
   // Head art: one face per customer, chosen by the customer's own position
@@ -195,9 +239,12 @@ void Game::newRound() {
   const char* const* list = (c->gender == "female") ? F : M;
   int count = (c->gender == "female") ? (int)(sizeof(F) / sizeof(F[0]))
                                       : (int)(sizeof(M) / sizeof(M[0]));
-  std::string base = list[genderSeq(db, c) % count];
-  head = lower("customers/" + base + ".bmp");
-  headB = lower("customers/" + base + "B.bmp");
+  head = faceKeyFor(db, c);
+  // Derive angry variant key by inserting 'B' before .bmp
+  std::string baseKey = head;
+  size_t dot = baseKey.rfind('.');
+  if (dot != std::string::npos) baseKey.insert(dot, "B");
+  headB = baseKey;
   // Not every head ships a "B" (angry) variant; check the index first and
   // clear the key so drawHead won't request a texture that doesn't exist.
   if (a.files.find(headB) == a.files.end()) headB.clear();
@@ -269,17 +316,17 @@ const Game::Controls& Game::controls() {
   static const Controls c = [] {
     Controls t{
       /*serve=*/{0, 254, 198, 98},
-      /*beanRegular=*/{92, 150, 64, 70},
-      /*beanDecaf=*/{166, 150, 64, 70},
-      /*milkWhole=*/{100, 400, 68, 121},
-      /*milkNonfat=*/{180, 400, 68, 121},
+      /*beanRegular=*/{90, 145, 60, 78},
+      /*beanDecaf=*/{164, 145, 60, 78},
+      /*milkWhole=*/{660, 10, 68, 121},
+      /*milkNonfat=*/{732, 10, 68, 121},
       /*cupShort=*/{624, 500, 46, 80},
       /*cupTall=*/{676, 482, 50, 98},
       /*cupGrande=*/{735, 466, 54, 114},
       /*shot1=*/{285, 230, 110, 80},
       /*shot2=*/{400, 230, 110, 80},
       /*shot3=*/{510, 230, 110, 80},
-      /*steamer=*/{592, 133, 32, 32},
+      /*steamer=*/{685, 185, 75, 105},
       /*syrups=*/{},
     };
     // Syrup hit boxes are the bottle positions from bottlesList(), so they can
@@ -307,7 +354,14 @@ const std::vector<std::pair<std::string, SDL_Rect>>& Game::syrupRects() {
 
 void Game::handleClick(int x, int y) {
   if (paused) return;  // menu overlay swallows clicks
-  if (scene == Scene::Title) { startRun(); return; }
+  if (scene == Scene::Title) { openModeSelect(); return; }
+  if (scene == Scene::ModeSelect) {
+    // Three mode buttons stacked; pick by y band.
+    if (y < 200) startRunWithMode(Mode::Marathon);
+    else if (y < 400) startRunWithMode(Mode::SpeedFreak);
+    else startRunWithMode(Mode::BeatTheClock);
+    return;
+  }
   if (scene == Scene::Over) { reset(); return; }
   if (scene != Scene::Play || resolveT > 0.0) return;  // no input mid-feedback
 
@@ -337,6 +391,17 @@ void Game::handleClick(int x, int y) {
 void Game::update(double dt) {
   if (scene != Scene::Play) return;
   if (paused) return;  // menu overlay: freeze the timer and the round
+
+  if (mode == Mode::BeatTheClock) {
+    beatClock -= dt;
+    if (beatClock <= 0.0) {
+      beatClock = 0.0;
+      scene = Scene::Over;
+      if (score > bestScore) bestScore = score;
+      if (!overWav) { a.play("sounds/gameover.wav"); overWav = true; }
+      return;
+    }
+  }
 
   // One order voice-over per customer: pick a file by gender and a rotation
   // of four recordings so repeats don't stall.
@@ -371,8 +436,8 @@ void Game::update(double dt) {
   }
 }
 
-SDL_Rect Game::boardRect() const { return {20, 10, 300, 126}; }
-SDL_Rect Game::headRect() const { return {470, 130, 120, 120}; }
+SDL_Rect Game::boardRect() const { return {150, 0, 300, 126}; }
+SDL_Rect Game::headRect() const { return {25, 10, 75, 75}; }
 
 void Game::drawBoard(SDL_Renderer* r) {
   SDL_Rect br = boardRect();
@@ -423,6 +488,26 @@ void Game::drawHead(SDL_Renderer* r) {
   }
 }
 
+void Game::drawOnDeck(SDL_Renderer* r) {
+  if (scene != Scene::Play) return;
+  // On Deck track: horizontal strip of upcoming customer faces.
+  int trackY = 330;
+  int trackX = 200;
+  int slotW = 70;
+  int shown = 0;
+  for (size_t i = idx + 1; i < roster.size() && shown < 6; ++i, ++shown) {
+    const Customer* c = roster[i];
+    std::string key = faceKeyFor(db, c);
+    SDL_Texture* t = keyedTex(a, key);
+    SDL_Rect dst = {trackX + shown * slotW, trackY, 56, 56};
+    if (t) {
+      SDL_Rect src = {0, 0, 65, 65};
+      SDL_RenderCopy(r, t, &src, &dst);
+    }
+  }
+  font::draw(r, "ON DECK", trackX, trackY - 18, 200, 200, 210, 1, 120);
+}
+
 void Game::drawControls(SDL_Renderer* r) {
   auto drawKeyRect = [&](const std::string& rel, SDL_Rect rect, bool selected, const SDL_Rect* src = nullptr) {
     SDL_Texture* t = keyedTex(a, rel);
@@ -441,12 +526,10 @@ void Game::drawControls(SDL_Renderer* r) {
 
   const Controls& c = controls();
 
-  // The ORDER button needs no extra blit: the white arrow is already baked
-  // into UIArt/Background.jpg, which this scene draws. OrderButton.bmp is the
-  // pressed-state sprite and is deliberately not drawn -- it is a 3-frame
-  // strip (177x252) that renders badly here, because its top-left pixel is
-  // near-white, so the corner-sniffing transparency key in Assets keys out the
-  // arrow itself and leaves the magenta field. See issue #9.
+  // ORDER button: OrderButton.bmp is a 3-frame vertical strip (177x252 =
+  // 3 x 177x84) keyed on magenta. Draw a single frame over the sidebar arrow
+  // so the control has a visible affordance (issue #4 / #9).
+  a.drawStripFrame("uiart/orderbutton.bmp", 0, 3, c.serve);
 
   // Bean grinders.
   drawKeyRect("uiart/grinderbtn_reg.jpg", c.beanRegular, bean == "regular");
@@ -487,7 +570,7 @@ void Game::drawControls(SDL_Renderer* r) {
   for (const auto& s : stations) {
     bool active = (shots == s.shotCount);
     // Spigot indicator light
-    std::string lightTex = "uiart/olight" + std::to_string(s.shotCount) + ".bmp";
+    std::string lightTex = "uiart/olight" + std::to_string(s.shotCount) + ".jpg";
     int ltW = a.texW(lightTex), ltH = a.texH(lightTex);
     SDL_Rect ltSrc = {0, 0, ltW, ltH > 0 ? ltH / 3 : ltH};
     if (active) {
@@ -502,10 +585,10 @@ void Game::drawControls(SDL_Renderer* r) {
   }
 
   // Steamer control on espresso machine.
-  int glW = a.texW("uiart/glight.bmp"), glH = a.texH("uiart/glight.bmp");
+  int glW = a.texW("uiart/glight.jpg"), glH = a.texH("uiart/glight.jpg");
   SDL_Rect glSrc = {0, 0, glW, glH > 0 ? glH / 3 : glH};
   if (steamed) {
-    drawKeyRect("uiart/glight.bmp", c.steamer, true, glH > 0 ? &glSrc : nullptr);
+    drawKeyRect("uiart/glight.jpg", c.steamer, true, glH > 0 ? &glSrc : nullptr);
   }
 
   // Flavor syrup bottles on top shelf across the carved Jamoke panel.
@@ -549,11 +632,11 @@ void Game::render(SDL_Renderer* r) {
 
   switch (scene) {
     case Scene::Title: {
-      SDL_Texture* logo = a.tex("uiart/gamebox.jpg");
-      SDL_Rect lr = {160, 120, 0, 0};
-      int w = a.texW("uiart/gamebox.jpg"), h = a.texH("uiart/gamebox.jpg");
-      lr.w = w * 2; lr.h = h * 2;  // board cover art is small; draw it 2x
-      if (logo) SDL_RenderCopy(r, logo, nullptr, &lr);
+      SDL_Texture* title = a.tex("uiart/uiscreenmain.jpg");
+      if (title) {
+        SDL_Rect full = {0, 0, 800, 600};
+        SDL_RenderCopy(r, title, nullptr, &full);
+      }
       font::draw(r, "THE COFFEE STAND", 250, 320, 255, 255, 255, 2, 300);
       font::draw(r, "Click the ORDER BOARD or press ENTER / SPACE to start",
                  150, 420, 220, 220, 220, 2, 500);
@@ -567,9 +650,28 @@ void Game::render(SDL_Renderer* r) {
     case Scene::Play:
       drawBoard(r);
       drawHead(r);
+      drawOnDeck(r);
       drawControls(r);
       drawHud(r);
       break;
+    case Scene::ModeSelect: {
+      // Mode select using the three shipped popups.
+      const char* files[3] = {"uiart/uipop_game_marathon.jpg",
+                              "uiart/uipop_game_speed.jpg",
+                              "uiart/uipop_game_beat.jpg"};
+      // fallback names (actual files?)
+      for (int i = 0; i < 3; ++i) {
+        SDL_Texture* t = a.tex(files[i]);
+        SDL_Rect dst = {200, 60 + i * 180, 400, 160};
+        if (t) SDL_RenderCopy(r, t, nullptr, &dst);
+        else {
+          SDL_SetRenderDrawColor(r, 60, 60, 80, 255);
+          SDL_RenderFillRect(r, &dst);
+        }
+      }
+      font::draw(r, "Click a mode to start", 280, 560, 220, 220, 220, 2, 240);
+      break;
+    }
     case Scene::Over: {
       // GAMEOVER.jpg is a *two-frame vertical strip* (350x278 = 2 x 350x139,
       // both frames identical). Drawing the whole texture stacks two squashed

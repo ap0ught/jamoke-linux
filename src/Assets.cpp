@@ -14,7 +14,29 @@ static std::string lower(std::string s) {
   return s;
 }
 
-Assets::Assets(SDL_Renderer* r) : renderer(r) {}
+Assets::Assets(SDL_Renderer* r) : renderer(r) {
+  // OrderButton.bmp's top-left pixel is near-white, but its real key colour
+  // is the magenta field behind the arrow (see issue #9).
+  keyOverrides["uiart/orderbutton.bmp"] = {255, 0, 255, 255};
+}
+
+SDL_Rect Assets::stripSrc(const std::string& relLower, int index, int frames) {
+  int w = texW(relLower);
+  int h = texH(relLower);
+  if (frames <= 0) frames = 1;
+  int fh = (frames > 0 && h > 0) ? h / frames : h;
+  if (fh <= 0) fh = h;
+  SDL_Rect r{0, index * fh, w, fh};
+  return r;
+}
+
+void Assets::drawStripFrame(const std::string& relLower, int index, int frames,
+                           const SDL_Rect& dst) {
+  SDL_Texture* t = tex(relLower);
+  if (!t) return;
+  SDL_Rect src = stripSrc(relLower, index, frames);
+  SDL_RenderCopy(renderer, t, &src, &dst);
+}
 
 void Assets::indexDir(const std::string& dir) {
   std::error_code ec;
@@ -39,6 +61,15 @@ bool Assets::loadRoot(const std::string& dir) {
 void Assets::reloadArt() {
   for (auto& kv : textures) SDL_DestroyTexture(kv.second);
   textures.clear();
+}
+
+void Assets::setKeyColor(const std::string& relLower, Uint8 r, Uint8 g, Uint8 b) {
+  SDL_Color c{r, g, b, 255};
+  keyOverrides[lower(relLower)] = c;
+}
+
+bool Assets::hasKeyColor(const std::string& relLower) const {
+  return keyOverrides.find(lower(relLower)) != keyOverrides.end();
 }
 
 SDL_Texture* Assets::tex(const std::string& relLower) {
@@ -70,10 +101,18 @@ SDL_Texture* Assets::tex(const std::string& relLower) {
     }
     SDL_GetRGBA(pixel, surf->format, &r, &g, &b, &a);
 
-    bool isKey = (r > 200 && b > 200 && g < 60) ||  // Magenta (255, 0, 255)
-                 (r <= 1 && g <= 1 && b <= 1);       // Black / Dark key (1, 1, 1) or (0, 0, 0)
     std::string pathLower = lower(file->second);
-    if (pathLower.size() >= 4 && pathLower.rfind(".bmp") == pathLower.size() - 4) {
+    std::string keyLower = lower(relLower);
+    bool isBmp = (pathLower.size() >= 4 && pathLower.rfind(".bmp") == pathLower.size() - 4);
+
+    // Per-asset override wins over the corner sniff.
+    auto ovr = keyOverrides.find(keyLower);
+    if (ovr != keyOverrides.end() && isBmp) {
+      SDL_SetColorKey(surf, SDL_TRUE, SDL_MapRGB(surf->format, ovr->second.r,
+                                                  ovr->second.g, ovr->second.b));
+    } else if (isBmp) {
+      bool isKey = (r > 200 && b > 200 && g < 60) ||  // Magenta (255, 0, 255)
+                   (r <= 1 && g <= 1 && b <= 1);       // Black / Dark key
       if (isKey) {
         SDL_SetColorKey(surf, SDL_TRUE, SDL_MapRGB(surf->format, r, g, b));
       }
